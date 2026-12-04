@@ -8,7 +8,7 @@ from ctypes.wintypes import *
 from webview2 import *
 
 APP_NAME = 'wrender'
-APP_VERSION = '0.1'
+APP_VERSION = '0.2'
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 
 INCHES_PER_MM = 1 / 25.4
@@ -76,6 +76,9 @@ DEBUG = False
 class ctx:
     exit_code = 0
 
+controller_options = ControllerOptions(PRIVATE_MODE_ENABLED = True)
+environment_options = EnvironmentOptions(USER_DATA_FOLDER = os.path.join(os.environ['LOCALAPPDATA'], 'WebView2'))
+
 
 ########################################
 # Wrapper Class
@@ -116,7 +119,6 @@ class MainWin():
 
         newclass = WNDCLASSEXW()
         newclass.lpfnWndProc = self.windowproc
-#        newclass.style = 3  # CS_VREDRAW | CS_HREDRAW
         newclass.lpszClassName = APP_NAME
         user32.RegisterClassExW(byref(newclass))
 
@@ -172,7 +174,13 @@ class MainWin():
 ########################################
 def url_to_img(url, output_file, ext_output, view_width, wait_ms):
     win = MainWin()
-    webview = WebView2(parent_hwnd = win.hwnd, url = url, is_private = True, width = view_width, height = 100)
+    webview = WebView2(
+        parent_hwnd = win.hwnd,
+        url = url,
+        controller_options = controller_options,
+        environment_options = environment_options,
+        rect = RECT(0, 0, view_width, 100)
+    )
 
     image_format = IMAGE_FORMAT.PNG if ext_output == '.png' else IMAGE_FORMAT.JPEG
 
@@ -180,14 +188,13 @@ def url_to_img(url, output_file, ext_output, view_width, wait_ms):
     #
     ########################################
     def _on_size(w, h):
-#        print(w, h)
         try:
             webview.put_bounds(RECT(0, 0, view_width, h))
 
             ########################################
             #
             ########################################
-            def _on_capture(error_code, result):
+            def _on_capture_preview(error_code, result):
                 if error_code != 0:
                     ctx.exit_code = ERROR_WEBVIEW_CALLBACK
                 if not DEBUG:
@@ -196,7 +203,7 @@ def url_to_img(url, output_file, ext_output, view_width, wait_ms):
 
             istream = POINTER(IStream)()
             shlwapi.SHCreateStreamOnFileW(output_file, STGM_CREATE | STGM_WRITE, byref(istream))
-            webview.capture(image_format, istream, _on_capture)
+            webview.capture_preview(image_format, istream, _on_capture_preview)
 
         except Exception as e:
             print(f'Error: {e}', file = sys.stderr)
@@ -208,9 +215,9 @@ def url_to_img(url, output_file, ext_output, view_width, wait_ms):
     ########################################
     #
     ########################################
-    def _on_navigation_completed(webview, args):
+    def _on_navigation_completed(emitter, sender, args):
         if DEBUG:
-            webview.open_dev_tools()
+            webview.open_dev_tools_window()
 
         webview.expose('on_size', _on_size)
 
@@ -225,7 +232,7 @@ def url_to_img(url, output_file, ext_output, view_width, wait_ms):
                     webview.close()
                     win.quit()
 
-        js = 'chrome.webview.api.on_size(document.documentElement.scrollWidth,document.documentElement.scrollHeight);'  #document.body.style.overflow="hidden";
+        js = 'python.on_size(document.documentElement.scrollWidth,document.documentElement.scrollHeight);'  #document.body.style.overflow="hidden";
 
         if wait_ms:
             win.create_timer(lambda:webview.execute_js_with_result(js, _on_js_result), wait_ms, True)
@@ -242,13 +249,18 @@ def url_to_img(url, output_file, ext_output, view_width, wait_ms):
 ########################################
 def url_to_pdf(url, output_file, page_margins, page_size, wait_ms):
     win = MainWin()
-    webview = WebView2(parent_hwnd = win.hwnd, url = url, is_private = True)
+    webview = WebView2(
+        parent_hwnd = win.hwnd,
+        url = url,
+        controller_options = controller_options,
+        environment_options = environment_options,
+    )
 
     ########################################
     #
     ########################################
     def _do_print():
-        print_settings = WebView2.environment.CreatePrintSettings()
+        print_settings = webview.environment.create_print_settings()
 
         print_settings.put_PageWidth(page_size[0] * INCHES_PER_MM)
         print_settings.put_PageHeight(page_size[1] * INCHES_PER_MM)
@@ -285,9 +297,9 @@ def url_to_pdf(url, output_file, page_margins, page_size, wait_ms):
     ########################################
     #
     ########################################
-    def _on_navigation_completed(webview, args):
+    def _on_navigation_completed(emitter, sender, args):
         if DEBUG:
-            webview.open_dev_tools()
+            webview.open_dev_tools_window()
 
         if wait_ms:
             win.create_timer(_do_print, wait_ms, True)
@@ -304,7 +316,13 @@ def url_to_pdf(url, output_file, page_margins, page_size, wait_ms):
 ########################################
 def html_to_img(input_file, output_file, ext_output, view_width, wait_ms):
     win = MainWin()
-    webview = WebView2(parent_hwnd = win.hwnd, url = f'http://localhost/{os.path.basename(input_file)}', is_private = True, width = view_width, height = 100)
+    webview = WebView2(
+        parent_hwnd = win.hwnd,
+        url = f'http://localhost/{os.path.basename(input_file)}',
+        controller_options = controller_options,
+        environment_options = environment_options,
+        rect = RECT(0, 0, view_width, 100),
+    )
     webview.set_virtual_host_name_to_folder_mapping('localhost', os.path.dirname(input_file))
 
     image_format = IMAGE_FORMAT.PNG if ext_output == '.png' else IMAGE_FORMAT.JPEG
@@ -313,24 +331,23 @@ def html_to_img(input_file, output_file, ext_output, view_width, wait_ms):
     #
     ########################################
     def _on_size(w, h):
-#        print(w, h)
         try:
             webview.put_bounds(RECT(0, 0, view_width, h))
 
             ########################################
             #
             ########################################
-            def _on_capture(error_code, result):
+            def _on_capture_preview(error_code, result):
                 if error_code != 0:
                     ctx.exit_code = ERROR_WEBVIEW_CALLBACK
-                    print(f'Error: Capture failed', file = sys.stderr)
+                    print(f'Error: capture_preview failed', file = sys.stderr)
                 if not DEBUG:
                     webview.close()
                     win.quit()
 
             istream = POINTER(IStream)()
             shlwapi.SHCreateStreamOnFileW(output_file, STGM_CREATE | STGM_WRITE, byref(istream))
-            webview.capture(image_format, istream, _on_capture)
+            webview.capture_preview(image_format, istream, _on_capture_preview)
 
         except Exception as e:
             print(f'Error: {e}', file = sys.stderr)
@@ -342,9 +359,9 @@ def html_to_img(input_file, output_file, ext_output, view_width, wait_ms):
     ########################################
     #
     ########################################
-    def _on_navigation_completed(webview, args):
+    def _on_navigation_completed(emitter, sender, args):
         if DEBUG:
-            webview.open_dev_tools()
+            webview.open_dev_tools_window()
 
         webview.expose('on_size', _on_size)
 
@@ -359,7 +376,7 @@ def html_to_img(input_file, output_file, ext_output, view_width, wait_ms):
                     webview.close()
                     win.quit()
 
-        js = 'chrome.webview.api.on_size(document.documentElement.scrollWidth,document.documentElement.scrollHeight);'  # document.body.style.overflow="hidden"
+        js = 'python.on_size(document.documentElement.scrollWidth,document.documentElement.scrollHeight);'  # document.body.style.overflow="hidden"
 
         if wait_ms:
             win.create_timer(lambda: webview.execute_js_with_result(js, _on_js_result), wait_ms, True)
@@ -376,14 +393,19 @@ def html_to_img(input_file, output_file, ext_output, view_width, wait_ms):
 ########################################
 def html_to_pdf(input_file, output_file, page_margins, page_size, wait_ms):
     win = MainWin()
-    webview = WebView2(parent_hwnd = win.hwnd, url = f'http://localhost/{os.path.basename(input_file)}', is_private = True)
+    webview = WebView2(
+        parent_hwnd = win.hwnd,
+        url = f'http://localhost/{os.path.basename(input_file)}',
+        controller_options = controller_options,
+        environment_options = environment_options,
+    )
     webview.set_virtual_host_name_to_folder_mapping('localhost', os.path.dirname(input_file))
 
     ########################################
     #
     ########################################
     def _on_print():
-        print_settings = WebView2.environment.CreatePrintSettings()
+        print_settings = webview.environment.create_print_settings()
 
         print_settings.put_PageWidth(page_size[0] * INCHES_PER_MM)
         print_settings.put_PageHeight(page_size[1] * INCHES_PER_MM)
@@ -420,9 +442,9 @@ def html_to_pdf(input_file, output_file, page_margins, page_size, wait_ms):
     ########################################
     #
     ########################################
-    def _on_navigation_completed(webview, args):
+    def _on_navigation_completed(emitter, sender, args):
         if DEBUG:
-            webview.open_dev_tools()
+            webview.open_dev_tools_window()
 
         webview.expose('on_print', _on_print)
 
@@ -437,7 +459,7 @@ def html_to_pdf(input_file, output_file, page_margins, page_size, wait_ms):
                     webview.close()
                     win.quit()
 
-        js = f'document.body.style.margin="0px";document.title="{os.path.basename(input_file)}";chrome.webview.api.on_print();'
+        js = f'document.body.style.margin="0px";document.title="{os.path.basename(input_file)}";python.on_print();'
 
         if wait_ms:
             win.create_timer(lambda: webview.execute_js_with_result(js, _on_js_result), wait_ms, True)
@@ -454,7 +476,11 @@ def html_to_pdf(input_file, output_file, page_margins, page_size, wait_ms):
 ########################################
 def img_to_img(input_file, output_file, ext_output):
     win = MainWin()
-    webview = WebView2(parent_hwnd = win.hwnd, is_private = True)
+    webview = WebView2(
+        parent_hwnd = win.hwnd,
+        controller_options = controller_options,
+        environment_options = environment_options,
+    )
     webview.set_virtual_host_name_to_folder_mapping('localhost', os.path.dirname(input_file))
 
     mimetype = 'image/' + ('jpeg' if ext_output == '.jpg' else ext_output[1:])
@@ -476,9 +502,9 @@ def img_to_img(input_file, output_file, ext_output):
     ########################################
     #
     ########################################
-    def _on_dom_content_loaded(webview):
+    def _on_dom_content_loaded(emitter, sender, args):
         if DEBUG:
-            webview.open_dev_tools()
+            webview.open_dev_tools_window()
 
         webview.expose('on_data', _on_data)
 
@@ -501,7 +527,7 @@ img.onload=() => {{
   canvas.width=img.width;
   canvas.height=img.height;
   canvas.getContext('2d').drawImage(img,0,0,img.width,img.height);
-  chrome.webview.api.on_data(canvas.toDataURL("{}"));
+  python.on_data(canvas.toDataURL("{}"));
 }}'''.format(os.path.basename(input_file), mimetype),
             _on_js_result
         )
@@ -516,7 +542,11 @@ img.onload=() => {{
 ########################################
 def img_to_pdf(input_file, output_file):
     win = MainWin()
-    webview = WebView2(parent_hwnd = win.hwnd, is_private = True)
+    webview = WebView2(
+        parent_hwnd = win.hwnd,
+        controller_options = controller_options,
+        environment_options = environment_options,
+    )
     webview.set_virtual_host_name_to_folder_mapping('localhost', os.path.dirname(input_file))
 
     ########################################
@@ -525,7 +555,7 @@ def img_to_pdf(input_file, output_file):
     def _on_size(w, h):
 #        print(w, h)  # 133 127
         try:
-            print_settings = WebView2.environment.CreatePrintSettings().QueryInterface(ICoreWebView2PrintSettings2)
+            print_settings = webview.environment.create_print_settings()
 
             print_settings.put_PageWidth(w / 96)
             print_settings.put_PageHeight(h / 96)
@@ -563,9 +593,9 @@ def img_to_pdf(input_file, output_file):
     ########################################
     #
     ########################################
-    def _on_dom_content_loaded(webview):
+    def _on_dom_content_loaded(emitter, sender, args):
         if DEBUG:
-            webview.open_dev_tools()
+            webview.open_dev_tools_window()
 
         webview.expose('on_size', _on_size)
 
@@ -583,7 +613,7 @@ def img_to_pdf(input_file, output_file):
         webview.execute_js_with_result(
 '''const img=new Image();
 img.src="http://localhost/{}";
-img.onload=() => chrome.webview.api.on_size(img.width,img.height);
+img.onload=() => python.on_size(img.width,img.height);
 document.body.innerHTML="";
 document.body.style.margin="0px";
 document.body.appendChild(img);
@@ -602,7 +632,13 @@ document.title="{}";
 ########################################
 def md_to_img(input_file, output_file, view_width):
     win = MainWin()
-    webview = WebView2(parent_hwnd = win.hwnd, url = f'http://localhost/{os.path.basename(input_file)}', is_private = True, width = view_width, height = 100)
+    webview = WebView2(
+        parent_hwnd = win.hwnd,
+        url = f'http://localhost/{os.path.basename(input_file)}',
+        controller_options = controller_options,
+        environment_options = environment_options,
+        rect = RECT(0, 0, view_width, 100),
+    )
     webview.set_virtual_host_name_to_folder_mapping('localhost', os.path.dirname(input_file))
     webview.set_virtual_host_name_to_folder_mapping('resources', APP_DIR)
 
@@ -619,7 +655,7 @@ def md_to_img(input_file, output_file, view_width):
             ########################################
             #
             ########################################
-            def _on_capture(error_code, result):
+            def _on_capture_preview(error_code, result):
                 if error_code != 0:
                     ctx.exit_code = ERROR_WEBVIEW_CALLBACK
                 if not DEBUG:
@@ -628,7 +664,7 @@ def md_to_img(input_file, output_file, view_width):
 
             istream = POINTER(IStream)()
             shlwapi.SHCreateStreamOnFileW(output_file, STGM_CREATE | STGM_WRITE, byref(istream))
-            webview.capture(image_format, istream, _on_capture)
+            webview.capture_preview(image_format, istream, _on_capture_preview)
 
         except Exception as e:
             print(f'Error: {e}', file = sys.stderr)
@@ -640,9 +676,9 @@ def md_to_img(input_file, output_file, view_width):
     ########################################
     #
     ########################################
-    def _on_navigation_completed(webview, args):
+    def _on_navigation_completed(emitter, sender, args):
         if DEBUG:
-            webview.open_dev_tools()
+            webview.open_dev_tools_window()
 
         webview.expose('on_size', _on_size)
 
@@ -662,7 +698,7 @@ f'''const scr=document.createElement("script");
 scr.src="http://resources/marked.js";
 scr.onload=() => {{
   document.body.innerHTML=marked.parse(document.body.firstElementChild.innerText);
-  chrome.webview.api.on_size(document.body.scrollWidth,document.body.scrollHeight);
+  python.on_size(document.body.scrollWidth,document.body.scrollHeight);
   document.body.style.overflow="hidden";
 }};
 document.body.appendChild(scr);''',
@@ -680,7 +716,12 @@ document.body.appendChild(scr);''',
 ########################################
 def md_to_html(input_file, output_file):
     win = MainWin()
-    webview = WebView2(parent_hwnd = win.hwnd, url = f'http://localhost/{os.path.basename(input_file)}', is_private = True)
+    webview = WebView2(
+        parent_hwnd = win.hwnd,
+        url = f'http://localhost/{os.path.basename(input_file)}',
+        controller_options = controller_options,
+        environment_options = environment_options,
+    )
     webview.set_virtual_host_name_to_folder_mapping('localhost', os.path.dirname(input_file))
     webview.set_virtual_host_name_to_folder_mapping('resources', APP_DIR)
 
@@ -701,9 +742,9 @@ def md_to_html(input_file, output_file):
     ########################################
     #
     ########################################
-    def _on_dom_content_loaded(webview):
+    def _on_dom_content_loaded(emitter, sender, args):
         if DEBUG:
-            webview.open_dev_tools()
+            webview.open_dev_tools_window()
 
         webview.expose('on_html', _on_html)
 
@@ -721,7 +762,7 @@ def md_to_html(input_file, output_file):
         webview.execute_js_with_result(
 '''const scr=document.createElement("script");
 scr.src="http://resources/marked.js";
-scr.onload=()=>chrome.webview.api.on_html(marked.parse(document.body.firstElementChild.innerText));
+scr.onload=()=>python.on_html(marked.parse(document.body.firstElementChild.innerText));
 document.body.appendChild(scr);''',
             _on_js_result
         )
@@ -736,7 +777,12 @@ document.body.appendChild(scr);''',
 ########################################
 def md_to_pdf(input_file, output_file, page_margins, page_size):
     win = MainWin()
-    webview = WebView2(parent_hwnd = win.hwnd, url = f'http://localhost/{os.path.basename(input_file)}', is_private = True)
+    webview = WebView2(
+        parent_hwnd = win.hwnd,
+        url = f'http://localhost/{os.path.basename(input_file)}',
+        controller_options = controller_options,
+        environment_options = environment_options,
+    )
     webview.set_virtual_host_name_to_folder_mapping('localhost', os.path.dirname(input_file))
     webview.set_virtual_host_name_to_folder_mapping('resources', APP_DIR)
 
@@ -744,7 +790,7 @@ def md_to_pdf(input_file, output_file, page_margins, page_size):
     #
     ########################################
     def _on_parsed():
-        print_settings = WebView2.environment.CreatePrintSettings()
+        print_settings = webview.environment.create_print_settings()
 
         print_settings.put_PageWidth(page_size[0] * INCHES_PER_MM)
         print_settings.put_PageHeight(page_size[1] * INCHES_PER_MM)
@@ -781,9 +827,9 @@ def md_to_pdf(input_file, output_file, page_margins, page_size):
     ########################################
     #
     ########################################
-    def _on_dom_content_loaded(webview):
+    def _on_dom_content_loaded(emitter, sender, args):
         if DEBUG:
-            webview.open_dev_tools()
+            webview.open_dev_tools_window()
 
         webview.expose('on_parsed', _on_parsed)
 
@@ -803,7 +849,7 @@ f'''const scr=document.createElement("script");
 scr.src="http://resources/marked.js";
 scr.onload=() => {{
   document.body.innerHTML=marked.parse(document.body.firstElementChild.innerText);
-  chrome.webview.api.on_parsed();
+  python.on_parsed();
 }};
 document.body.appendChild(scr);
 document.body.style.margin="0px";
@@ -821,7 +867,11 @@ document.title="{os.path.basename(input_file)}";''',
 ########################################
 def xml_to_json(input_file, output_file):
     win = MainWin()
-    webview = WebView2(parent_hwnd = win.hwnd, is_private = True)
+    webview = WebView2(
+        parent_hwnd = win.hwnd,
+        controller_options = controller_options,
+        environment_options = environment_options,
+    )
     webview.set_virtual_host_name_to_folder_mapping('localhost', os.path.dirname(input_file))
 
     ########################################
@@ -841,9 +891,9 @@ def xml_to_json(input_file, output_file):
     ########################################
     #
     ########################################
-    def _on_dom_content_loaded(webview):
+    def _on_dom_content_loaded(emitter, sender, args):
         if DEBUG:
-            webview.open_dev_tools()
+            webview.open_dev_tools_window()
 
         webview.expose('on_data', _on_data)
 
@@ -879,7 +929,7 @@ const xhr = new XMLHttpRequest();
 xhr.responseType  = "document";
 xhr.onreadystatechange = () => {{
   if (xhr.readyState === 4)
-    chrome.webview.api.on_data(JSON.stringify(xml2json(xhr.response)));
+    python.on_data(JSON.stringify(xml2json(xhr.response)));
 }};
 xhr.open("GET", "http://localhost/{os.path.basename(input_file)}", true);
 xhr.send();''',
@@ -896,7 +946,11 @@ xhr.send();''',
 ########################################
 def json_to_xml(input_file, output_file):
     win = MainWin()
-    webview = WebView2(parent_hwnd = win.hwnd, is_private = True)
+    webview = WebView2(
+        parent_hwnd = win.hwnd,
+        controller_options = controller_options,
+        environment_options = environment_options,
+    )
     webview.set_virtual_host_name_to_folder_mapping('localhost', os.path.dirname(input_file))
 
     with open(input_file, 'r', encoding='utf-8') as f:
@@ -920,9 +974,9 @@ def json_to_xml(input_file, output_file):
     ########################################
     #
     ########################################
-    def _on_dom_content_loaded(webview):
+    def _on_dom_content_loaded(emitter, sender, args):
         if DEBUG:
-            webview.open_dev_tools()
+            webview.open_dev_tools_window()
 
         webview.expose('on_data', _on_data)
 
@@ -956,7 +1010,7 @@ f'''function obj2xml(obj) {{
   }}
   return xml.replace(/<\\/?[0-9]{1,}>/g, '');
 }}
-chrome.webview.api.on_data(obj2xml({json_data}));''',
+python.on_data(obj2xml({json_data}));''',
             _on_js_result
         )
 

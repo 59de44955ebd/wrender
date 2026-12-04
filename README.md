@@ -79,3 +79,10 @@ If <output> is PRINTER, wrender tries to print with the default printer.
 
 * Render .md (markdown) as .png with width 800 px  
   `$ wrender input.md output.html --view-width=800`
+
+## Build/Freeze
+
+```
+pip install -r requirements.txt
+make_dist_x64.cmd
+```
